@@ -1,0 +1,6 @@
+{
+  "name": "ART Adherence Study Dashboard",
+  "description": "Real-time local research dashboard for the Uasin Gishu County Hospital Adolescent ART Adherence Questionnaire, supporting live entry, CSV batch upload, interactive factor analysis, and data export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
