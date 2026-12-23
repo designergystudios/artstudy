@@ -22,12 +22,17 @@ export function AdminLoginScreen({ onAuthenticated, onCancel }: AdminLoginScreen
     let active = true;
     const fetchStatus = async () => {
       try {
-        const res = await fetch('/api/admin/status');
-        if (!res.ok) throw new Error('Unable to reach server.');
+        const res = await fetch('/api/admin/status', { cache: 'no-store' });
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) {
+          throw new Error('Admin sign-in service is unavailable.');
+        }
         const data = (await res.json()) as { mode?: AuthMode };
         if (active && data.mode) setMode(data.mode);
       } catch {
-        if (active) setError('Could not check admin login status. Please try again.');
+        if (active) {
+          setError('Could not reach the admin sign-in service. Please refresh or redeploy the app.');
+        }
       } finally {
         if (active) setLoadingStatus(false);
       }
@@ -65,9 +70,16 @@ export function AdminLoginScreen({ onAuthenticated, onCancel }: AdminLoginScreen
         mode === 'unset' ? { password, confirmPassword } : { password };
       const res = await fetch(endpoint, {
         method: 'POST',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setError('Sign-in service returned an unexpected response. Please redeploy the app.');
+        return;
+      }
 
       const data = (await res.json().catch(() => ({}))) as {
         token?: string;
@@ -152,6 +164,9 @@ export function AdminLoginScreen({ onAuthenticated, onCancel }: AdminLoginScreen
                     id="admin-password"
                     type={showPassword ? 'text' : 'password'}
                     autoComplete={mode === 'unset' ? 'new-password' : 'current-password'}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     autoFocus
                     value={password}
                     onChange={(e) => {

@@ -16,11 +16,34 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
 const RATE_LIMIT_MAX_ATTEMPTS = 10;
 
-// Signing secret comes from environment or an ephemeral per-process CSPRNG key
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+function getEnvAdminPassword(): string {
+  const raw = (process.env.ADMIN_PASSWORD ?? '').trim();
+  if (
+    raw.length >= 2 &&
+    ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")))
+  ) {
+    return raw.slice(1, -1).trim();
+  }
+  return raw;
+}
+
+// Signing key prefers SESSION_SECRET, then derives deterministically from ADMIN_PASSWORD
+// so sessions stay valid across Cloud Run instances and container restarts.
+const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getSessionSecret(): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
+    return process.env.SESSION_SECRET;
+  }
+  const envPass = getEnvAdminPassword();
+  if (envPass.length > 0) {
+    return crypto
+      .createHmac('sha256', 'art-adherence-session-key-v1')
+      .update(envPass, 'utf8')
+      .digest('hex');
+  }
+  return EPHEMERAL_SECRET;
+}
 
 interface StoredHash {
   salt: string;
@@ -31,10 +54,6 @@ interface StoredHash {
 let claimedAdminHash: StoredHash | null = null;
 const revokedTokenIds = new Set<string>();
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
-
-function getEnvAdminPassword(): string {
-  return (process.env.ADMIN_PASSWORD ?? '').trim();
-}
 
 function getAuthMode(): 'env' | 'claimed' | 'unset' {
   if (getEnvAdminPassword().length > 0) return 'env';
@@ -75,7 +94,7 @@ function signSessionToken(): string {
   };
   const encodedPayload = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const signature = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', getSessionSecret())
     .update(encodedPayload)
     .digest('base64url');
   return `${encodedPayload}.${signature}`;
@@ -88,7 +107,7 @@ function verifySessionToken(token: string): { valid: boolean; jti?: string } {
 
   const [encodedPayload, signature] = parts;
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', getSessionSecret())
     .update(encodedPayload)
     .digest('base64url');
 
@@ -150,6 +169,13 @@ async function startServer(): Promise<void> {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '64kb' }));
+
+  // Prevent proxies or CDNs from caching auth status or verification responses
+  app.use('/api/admin', (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
 
   app.get('/api/admin/status', (req: Request, res: Response) => {
     const mode = getAuthMode();
@@ -231,7 +257,8 @@ async function startServer(): Promise<void> {
   });
 
   const distPath = path.resolve(__dirname, 'dist');
-  const isProduction = process.env.NODE_ENV === 'production';
+  const isProduction =
+    process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
 
   if (isProduction && fs.existsSync(distPath)) {
     app.use(express.static(distPath));

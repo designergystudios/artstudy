@@ -91,9 +91,10 @@ export default function App() {
     const verify = async () => {
       try {
         const res = await fetch('/api/admin/verify', {
+          cache: 'no-store',
           headers: { Authorization: `Bearer ${adminToken}` },
         });
-        if (active && !res.ok) {
+        if (active && (res.status === 401 || res.status === 403)) {
           setAdminToken(null);
           setAdminMode(null);
           setSelectedResponse(null);
