@@ -5,6 +5,9 @@ import {
   X,
   Trash2,
   ExternalLink,
+  Lock,
+  LogOut,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   FilterState,
@@ -31,13 +34,17 @@ import { FilterBar } from './components/FilterBar';
 import { EmptyState } from './components/EmptyState';
 import { OverviewView } from './components/OverviewView';
 import { FactorAnalysisView } from './components/FactorAnalysisView';
-import { QuestionnaireEntryView } from './components/QuestionnaireEntryView';
+import {
+  LiveQuestionnaireForm,
+  QuestionnaireEntryView,
+} from './components/QuestionnaireEntryView';
 import { ResponsesTableView } from './components/ResponsesTableView';
 import { ResponseDrawer } from './components/ResponseDrawer';
+import { AdminLoginScreen } from './components/AdminLoginScreen';
 
-type ViewId = 'summary' | 'analysis' | 'records' | 'add';
+type AdminViewId = 'summary' | 'analysis' | 'records' | 'add';
 
-const NAV_TABS: { id: ViewId; label: string }[] = [
+const ADMIN_TABS: { id: AdminViewId; label: string }[] = [
   { id: 'summary', label: 'Summary' },
   { id: 'analysis', label: 'Analysis' },
   { id: 'records', label: 'Records' },
@@ -46,7 +53,13 @@ const NAV_TABS: { id: ViewId; label: string }[] = [
 
 export default function App() {
   const [responses, setResponses] = useState<StudyResponse[]>(() => loadStoredResponses());
-  const [activeView, setActiveView] = useState<ViewId>('summary');
+
+  // Admin session token lives strictly in React memory (never persisted in localStorage/sessionStorage)
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminMode, setAdminMode] = useState<'env' | 'claimed' | null>(null);
+  const [showLogin, setShowLogin] = useState(false);
+
+  const [activeView, setActiveView] = useState<AdminViewId>('summary');
   const [activeSection, setActiveSection] = useState<SectionId>('B');
   const [entryMode, setEntryMode] = useState<'upload' | 'form' | 'original'>('upload');
   const [showFilters, setShowFilters] = useState(false);
@@ -59,14 +72,42 @@ export default function App() {
   const [selectedResponse, setSelectedResponse] = useState<StudyResponse | null>(null);
   const [clearModalOpen, setClearModalOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [endUserSubmittedId, setEndUserSubmittedId] = useState<string | null>(null);
+
   const channelRef = useRef<BroadcastChannel | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const isAdmin = Boolean(adminToken);
 
   const showNotice = useCallback((text: string) => {
     setNotice(text);
     if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = window.setTimeout(() => setNotice(null), 4000);
   }, []);
+
+  // Periodically confirm the in-memory token is still valid with the server when entering Admin
+  useEffect(() => {
+    if (!adminToken) return;
+    let active = true;
+    const verify = async () => {
+      try {
+        const res = await fetch('/api/admin/verify', {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+        if (active && !res.ok) {
+          setAdminToken(null);
+          setAdminMode(null);
+          setSelectedResponse(null);
+          setShowLogin(true);
+        }
+      } catch {
+        // Keep current view during brief transient network issues
+      }
+    };
+    void verify();
+    return () => {
+      active = false;
+    };
+  }, [adminToken]);
 
   // Real-time cross-tab synchronization via BroadcastChannel + storage events
   useEffect(() => {
@@ -77,14 +118,18 @@ export default function App() {
       if (!isOtherTabMessage(event.data)) return;
       const latest = loadStoredResponses();
       setResponses(latest);
-      showNotice(`Updated live from another tab (${latest.length} total).`);
+      if (isAdmin) {
+        showNotice(`Updated live from another tab (${latest.length} total).`);
+      }
     };
 
     const handleStorageEvent = (event: StorageEvent) => {
       if (event.key !== STORAGE_KEY) return;
       const latest = loadStoredResponses();
       setResponses(latest);
-      showNotice('Updated live from another browser tab.');
+      if (isAdmin) {
+        showNotice('Updated live from another browser tab.');
+      }
     };
 
     channel?.addEventListener('message', handleChannelMessage);
@@ -96,7 +141,7 @@ export default function App() {
       window.removeEventListener('storage', handleStorageEvent);
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
     };
-  }, [showNotice]);
+  }, [isAdmin, showNotice]);
 
   const persistAndBroadcast = useCallback(
     (next: StudyResponse[], eventType: SyncMessage['type']) => {
@@ -107,54 +152,99 @@ export default function App() {
     []
   );
 
+  const handleAuthenticated = useCallback(
+    (token: string, mode: 'env' | 'claimed') => {
+      setAdminToken(token);
+      setAdminMode(mode);
+      setShowLogin(false);
+      setActiveView('summary');
+      showNotice(
+        mode === 'claimed'
+          ? 'Admin access unlocked. Remember to save ADMIN_PASSWORD in Settings → Secrets for persistence across restarts.'
+          : 'Signed in to Admin.'
+      );
+    },
+    [showNotice]
+  );
+
+  const handleSignOut = useCallback(async () => {
+    const token = adminToken;
+    setAdminToken(null);
+    setAdminMode(null);
+    setSelectedResponse(null);
+    setClearModalOpen(false);
+    setShowFilters(false);
+    setShowLogin(false);
+    setNotice(null);
+    if (token) {
+      try {
+        await fetch('/api/admin/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        // Token is already cleared from client memory
+      }
+    }
+  }, [adminToken]);
+
   const handleSubmitSingle = useCallback(
     (record: StudyResponse) => {
       const next = [record, ...responses];
       persistAndBroadcast(next, 'added');
-      showNotice(`Added response ${record.id}.`);
+      if (isAdmin) {
+        showNotice(`Added response ${record.id}.`);
+      } else {
+        setEndUserSubmittedId(record.id);
+      }
     },
-    [responses, persistAndBroadcast, showNotice]
+    [responses, persistAndBroadcast, isAdmin, showNotice]
   );
 
   const handleImportBatch = useCallback(
     (batch: StudyResponse[]) => {
+      if (!isAdmin) return;
       const next = [...batch, ...responses];
       persistAndBroadcast(next, 'batch_imported');
       showNotice(`Imported ${batch.length} ${batch.length === 1 ? 'response' : 'responses'}.`);
     },
-    [responses, persistAndBroadcast, showNotice]
+    [isAdmin, responses, persistAndBroadcast, showNotice]
   );
 
   const handleLoadSample = useCallback(() => {
+    if (!isAdmin) return;
     const sample = buildSampleResponses();
     const next = [...sample, ...responses];
     persistAndBroadcast(next, 'batch_imported');
     showNotice('Loaded 24 sample preview rows.');
     setActiveView('summary');
-  }, [responses, persistAndBroadcast, showNotice]);
+  }, [isAdmin, responses, persistAndBroadcast, showNotice]);
 
   const handleClearSampleOnly = useCallback(() => {
+    if (!isAdmin) return;
     const remaining = responses.filter((r) => r.source !== 'sample');
     persistAndBroadcast(remaining, 'deleted');
     showNotice('Removed sample preview rows.');
-  }, [responses, persistAndBroadcast, showNotice]);
+  }, [isAdmin, responses, persistAndBroadcast, showNotice]);
 
   const handleDeleteRecord = useCallback(
     (id: string) => {
+      if (!isAdmin) return;
       const next = responses.filter((r) => r.id !== id);
       persistAndBroadcast(next, 'deleted');
       setSelectedResponse(null);
       showNotice(`Deleted ${id}.`);
     },
-    [responses, persistAndBroadcast, showNotice]
+    [isAdmin, responses, persistAndBroadcast, showNotice]
   );
 
   const handleClearAll = useCallback(() => {
+    if (!isAdmin) return;
     persistAndBroadcast([], 'cleared');
     setSelectedResponse(null);
     setClearModalOpen(false);
     showNotice('Cleared all local responses.');
-  }, [persistAndBroadcast, showNotice]);
+  }, [isAdmin, persistAndBroadcast, showNotice]);
 
   const filteredResponses = useMemo(
     () => applyFilters(responses, filters),
@@ -192,181 +282,250 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F4F7F9] text-[#172536]">
-      {/* Simple 3-Zone Top Bar */}
+      {/* Clean Top Bar: End users only see Survey + Admin Sign In; Admins see full analytics */}
       <header className="sticky top-0 z-30 h-16 bg-white border-b border-[#D9E1E8]">
         <div className="max-w-[1160px] mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-6">
-          {/* Brand */}
           <button
             type="button"
-            onClick={() => setActiveView('summary')}
+            onClick={() => {
+              setShowLogin(false);
+              if (isAdmin) setActiveView('summary');
+            }}
             className="font-display font-bold text-base tracking-tight text-[#172536] whitespace-nowrap shrink-0 cursor-pointer"
           >
             ART Adherence
           </button>
 
-          {/* 4 Simple Tabs */}
-          <nav className="flex items-center gap-1 sm:gap-6 overflow-x-auto" aria-label="Main navigation">
-            {NAV_TABS.map((tab) => {
-              const active = activeView === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveView(tab.id)}
-                  className={`relative py-2 px-2 sm:px-0 text-sm whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    active
-                      ? 'font-semibold text-[#176B87]'
-                      : 'font-medium text-[#5D6B78] hover:text-[#172536]'
-                  }`}
-                >
-                  {tab.label}
-                  {tab.id === 'records' && responses.length > 0 && (
-                    <span className="ml-1.5 font-mono text-xs text-[#8696A5] tabular-nums">
-                      {responses.length}
-                    </span>
-                  )}
-                  {active && (
-                    <span className="absolute left-0 right-0 bottom-0 h-0.5 bg-[#176B87] rounded-full" />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          {isAdmin ? (
+            <nav className="flex items-center gap-1 sm:gap-6 overflow-x-auto" aria-label="Admin navigation">
+              {ADMIN_TABS.map((tab) => {
+                const active = activeView === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveView(tab.id)}
+                    className={`relative py-2 px-2 sm:px-0 text-sm whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      active
+                        ? 'font-semibold text-[#176B87]'
+                        : 'font-medium text-[#5D6B78] hover:text-[#172536]'
+                    }`}
+                  >
+                    {tab.label}
+                    {tab.id === 'records' && responses.length > 0 && (
+                      <span className="ml-1.5 font-mono text-xs text-[#8696A5] tabular-nums">
+                        {responses.length}
+                      </span>
+                    )}
+                    {active && (
+                      <span className="absolute left-0 right-0 bottom-0 h-0.5 bg-[#176B87] rounded-full" />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          ) : (
+            <span className="hidden sm:inline text-xs font-medium text-[#5D6B78] whitespace-nowrap">
+              {STUDY_META.facility}
+            </span>
+          )}
 
-          {/* 1 Primary Action */}
-          <button
-            type="button"
-            disabled={filteredResponses.length === 0}
-            onClick={() =>
-              triggerFileDownload(
-                exportResponsesToCSV(filteredResponses),
-                `ART_adherence_study_${new Date().toISOString().slice(0, 10)}.csv`,
-                'text/csv;charset=utf-8'
-              )
-            }
-            className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#176B87] hover:bg-[#115269] disabled:bg-[#C7D3DC] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export CSV
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            {isAdmin ? (
+              <>
+                <button
+                  type="button"
+                  disabled={filteredResponses.length === 0}
+                  onClick={() =>
+                    triggerFileDownload(
+                      exportResponsesToCSV(filteredResponses),
+                      `ART_adherence_study_${new Date().toISOString().slice(0, 10)}.csv`,
+                      'text/csv;charset=utf-8'
+                    )
+                  }
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#172536] bg-[#E8EEF2] hover:bg-[#DCE4EA] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#172536] hover:bg-[#273B53] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setEndUserSubmittedId(null);
+                  setShowLogin((v) => !v);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#176B87] hover:bg-[#115269] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                {showLogin ? 'Back to Survey' : 'Admin'}
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
       <main className="flex-1 w-full max-w-[1160px] mx-auto px-4 sm:px-6 py-7 space-y-6">
-        {/* Clean Contextual Heading Row */}
-        {responses.length > 0 && activeView !== 'add' && (
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-bold text-[#172536] tracking-tight">
-                {activeView === 'summary'
-                  ? 'Study Summary'
-                  : activeView === 'analysis'
-                  ? 'Factor Analysis'
-                  : 'All Responses'}
-              </h1>
-              <p className="text-xs text-[#5D6B78] mt-1">
-                {STUDY_META.facility} · {STUDY_META.location}
-              </p>
+        {/* PUBLIC / END-USER VIEW (Analysis, Summary, Records, and Export are hidden) */}
+        {!isAdmin ? (
+          showLogin ? (
+            <AdminLoginScreen
+              onAuthenticated={handleAuthenticated}
+              onCancel={() => setShowLogin(false)}
+            />
+          ) : (
+            <div className="max-w-4xl mx-auto space-y-6">
+              {endUserSubmittedId && (
+                <div
+                  role="status"
+                  className="bg-[#EAF3F6] border border-[#BBD8E2] rounded-xl px-5 py-4 flex items-start gap-3 text-sm text-[#172536]"
+                >
+                  <CheckCircle2 className="w-5 h-5 text-[#0F766E] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Thank you for completing the questionnaire.</p>
+                    <p className="text-xs text-[#5D6B78] mt-1">
+                      Your confidential response (<span className="font-mono">{endUserSubmittedId}</span>) has been recorded. Study summaries and analysis are restricted to authorized admins.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <LiveQuestionnaireForm onSubmitSingle={handleSubmitSingle} isEndUser />
             </div>
-
-            <button
-              type="button"
-              onClick={() => setShowFilters((v) => !v)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                showFilters || activeFilterCount > 0
-                  ? 'bg-[#EAF3F6] border-[#BBD8E2] text-[#176B87]'
-                  : 'bg-white border-[#D9E1E8] text-[#172536] hover:border-[#9FB1BE]'
-              }`}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-            </button>
-          </div>
-        )}
-
-        {/* Collapsible Filter Drawer (keeps page uncluttered by default) */}
-        {responses.length > 0 && activeView !== 'add' && showFilters && (
-          <FilterBar
-            filters={filters}
-            onChange={setFilters}
-            filteredCount={filteredResponses.length}
-            totalCount={responses.length}
-          />
-        )}
-
-        {/* Sample Preview Banner */}
-        {sampleCount > 0 && (
-          <div className="bg-[#FFF8E8] border border-[#EBD198] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-[#5B4110]">
-            <span>
-              Viewing {sampleCount} sample preview {sampleCount === 1 ? 'row' : 'rows'}. Remove before analysing real patient data.
-            </span>
-            <button
-              type="button"
-              onClick={handleClearSampleOnly}
-              className="font-semibold text-[#172536] hover:underline whitespace-nowrap cursor-pointer"
-            >
-              Remove sample data
-            </button>
-          </div>
-        )}
-
-        {/* Quiet Inline Confirmation */}
-        {notice && (
-          <div
-            role="status"
-            className="bg-[#EAF3F6] border border-[#BBD8E2] rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs font-medium text-[#172536]"
-          >
-            <span>{notice}</span>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              className="text-[#5D6B78] hover:text-[#172536] cursor-pointer"
-              aria-label="Dismiss message"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        {/* Active View */}
-        {activeView === 'add' ? (
-          <QuestionnaireEntryView
-            initialMode={entryMode}
-            existingFingerprints={existingFingerprints}
-            onSubmitSingle={handleSubmitSingle}
-            onImportBatch={handleImportBatch}
-          />
-        ) : responses.length === 0 ? (
-          <EmptyState
-            onOpenUpload={() => openAddData('upload')}
-            onOpenForm={() => openAddData('form')}
-            onLoadSample={handleLoadSample}
-          />
-        ) : activeView === 'summary' ? (
-          <OverviewView
-            responses={filteredResponses}
-            allCount={responses.length}
-            onOpenSection={openSection}
-            onOpenRecords={() => setActiveView('records')}
-          />
-        ) : activeView === 'analysis' ? (
-          <FactorAnalysisView
-            responses={filteredResponses}
-            activeSection={activeSection}
-            onChangeSection={setActiveSection}
-            onSelectResponse={setSelectedResponse}
-          />
+          )
         ) : (
-          <ResponsesTableView
-            responses={filteredResponses}
-            onSelectResponse={setSelectedResponse}
-          />
+          /* ADMIN-ONLY WORKSPACE */
+          <>
+            {responses.length > 0 && activeView !== 'add' && (
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <h1 className="text-2xl font-bold text-[#172536] tracking-tight">
+                    {activeView === 'summary'
+                      ? 'Study Summary'
+                      : activeView === 'analysis'
+                      ? 'Factor Analysis'
+                      : 'All Responses'}
+                  </h1>
+                  <p className="text-xs text-[#5D6B78] mt-1">
+                    Admin Workspace · {STUDY_META.facility} · {STUDY_META.location}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowFilters((v) => !v)}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    showFilters || activeFilterCount > 0
+                      ? 'bg-[#EAF3F6] border-[#BBD8E2] text-[#176B87]'
+                      : 'bg-white border-[#D9E1E8] text-[#172536] hover:border-[#9FB1BE]'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+                </button>
+              </div>
+            )}
+
+            {responses.length > 0 && activeView !== 'add' && showFilters && (
+              <FilterBar
+                filters={filters}
+                onChange={setFilters}
+                filteredCount={filteredResponses.length}
+                totalCount={responses.length}
+              />
+            )}
+
+            {adminMode === 'claimed' && (
+              <div className="bg-[#EAF3F6] border border-[#BBD8E2] rounded-xl px-4 py-2.5 text-xs text-[#172536]">
+                Admin password is active for this session. Add <span className="font-mono font-semibold">ADMIN_PASSWORD</span> in <strong>Settings → Secrets</strong> to keep the same password after server restarts.
+              </div>
+            )}
+
+            {sampleCount > 0 && (
+              <div className="bg-[#FFF8E8] border border-[#EBD198] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-[#5B4110]">
+                <span>
+                  Viewing {sampleCount} sample preview {sampleCount === 1 ? 'row' : 'rows'}. Remove before analysing real patient data.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleClearSampleOnly}
+                  className="font-semibold text-[#172536] hover:underline whitespace-nowrap cursor-pointer"
+                >
+                  Remove sample data
+                </button>
+              </div>
+            )}
+
+            {notice && (
+              <div
+                role="status"
+                className="bg-[#EAF3F6] border border-[#BBD8E2] rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs font-medium text-[#172536]"
+              >
+                <span>{notice}</span>
+                <button
+                  type="button"
+                  onClick={() => setNotice(null)}
+                  className="text-[#5D6B78] hover:text-[#172536] cursor-pointer"
+                  aria-label="Dismiss message"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {activeView === 'add' ? (
+              <QuestionnaireEntryView
+                initialMode={entryMode}
+                existingFingerprints={existingFingerprints}
+                onSubmitSingle={handleSubmitSingle}
+                onImportBatch={handleImportBatch}
+              />
+            ) : responses.length === 0 ? (
+              <EmptyState
+                onOpenUpload={() => openAddData('upload')}
+                onOpenForm={() => openAddData('form')}
+                onLoadSample={handleLoadSample}
+              />
+            ) : activeView === 'summary' ? (
+              <OverviewView
+                responses={filteredResponses}
+                allCount={responses.length}
+                onOpenSection={openSection}
+                onOpenRecords={() => setActiveView('records')}
+              />
+            ) : activeView === 'analysis' ? (
+              <FactorAnalysisView
+                responses={filteredResponses}
+                activeSection={activeSection}
+                onChangeSection={setActiveSection}
+                onSelectResponse={setSelectedResponse}
+              />
+            ) : (
+              <ResponsesTableView
+                responses={filteredResponses}
+                onSelectResponse={setSelectedResponse}
+              />
+            )}
+          </>
         )}
       </main>
 
       {/* Quiet Footer */}
       <footer className="max-w-[1160px] w-full mx-auto px-4 sm:px-6 py-6 border-t border-[#E8EEF2] text-xs text-[#5D6B78] flex flex-wrap items-center justify-between gap-3">
-        <span>Saved locally in this browser · syncs live across open tabs</span>
+        <span>
+          {isAdmin
+            ? 'Saved locally in this browser · syncs live across open tabs'
+            : 'Confidential questionnaire · responses saved locally on this device'}
+        </span>
         <div className="flex items-center gap-5">
           <a
             href={STUDY_META.originalFormPath}
@@ -377,7 +536,7 @@ export default function App() {
             Original questionnaire
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
-          {responses.length > 0 && (
+          {isAdmin && responses.length > 0 && (
             <button
               type="button"
               onClick={() => setClearModalOpen(true)}
@@ -390,15 +549,17 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Record Detail Slide-Over */}
-      <ResponseDrawer
-        response={selectedResponse}
-        onClose={() => setSelectedResponse(null)}
-        onDelete={handleDeleteRecord}
-      />
+      {/* Admin-Only Record Detail Slide-Over */}
+      {isAdmin && (
+        <ResponseDrawer
+          response={selectedResponse}
+          onClose={() => setSelectedResponse(null)}
+          onDelete={handleDeleteRecord}
+        />
+      )}
 
-      {/* Clear All Confirmation Modal */}
-      {clearModalOpen && (
+      {/* Admin-Only Clear All Confirmation Modal */}
+      {isAdmin && clearModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#172536]/35"
           role="dialog"

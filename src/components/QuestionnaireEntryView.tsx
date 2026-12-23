@@ -320,9 +320,13 @@ function CsvUploadPanel({ existingFingerprints, onImportBatch }: CsvUploadPanelP
 
 interface LiveQuestionnaireFormProps {
   onSubmitSingle: (response: StudyResponse) => void;
+  isEndUser?: boolean;
 }
 
-function LiveQuestionnaireForm({ onSubmitSingle }: LiveQuestionnaireFormProps) {
+export function LiveQuestionnaireForm({
+  onSubmitSingle,
+  isEndUser = false,
+}: LiveQuestionnaireFormProps) {
   const [answers, setAnswers] = useState<QuestionnaireAnswers>(() => loadFormDraft());
   const [feedback, setFeedback] = useState<string | null>(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
@@ -368,7 +372,11 @@ function LiveQuestionnaireForm({ onSubmitSingle }: LiveQuestionnaireFormProps) {
     onSubmitSingle(record);
     clearFormDraft();
     setAnswers({});
-    setFeedback(`Response ${record.id} added to the dashboard in real time.`);
+    setFeedback(
+      isEndUser
+        ? `Response ${record.id} submitted confidentially. Thank you for participating.`
+        : `Response ${record.id} added to the dashboard in real time.`
+    );
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -376,13 +384,18 @@ function LiveQuestionnaireForm({ onSubmitSingle }: LiveQuestionnaireFormProps) {
     <form onSubmit={handleSubmit} className="bg-white border border-[#D9E1E8] rounded-xl p-6 md:p-8 max-w-4xl">
       <div className="pb-6 border-b border-[#E8EEF2] mb-6">
         <p className="text-xs font-medium text-[#176B87] mb-2">
-          Live Entry Form · Matches Attached Questionnaire
+          {isEndUser
+            ? 'Confidential Questionnaire · Anonymous Submission'
+            : 'Live Entry Form · Matches Attached Questionnaire'}
         </p>
         <h2 className="text-xl font-bold text-[#172536] mb-2">
           Adolescent ART Adherence Questionnaire
         </h2>
         <p className="text-sm text-[#5D6B78] leading-relaxed">
-          {STUDY_META.title}. Do not enter participant names. Responses submitted here are recorded anonymously in this browser and immediately update all dashboard charts and open tabs.
+          {STUDY_META.title}. Do not write your name on this questionnaire.{' '}
+          {isEndUser
+            ? 'Your answers are kept confidential and recorded on this device without displaying study analytics.'
+            : 'Responses submitted here are recorded anonymously in this browser and immediately update all dashboard charts and open tabs.'}
         </p>
         <p className="text-xs font-mono text-[#5D6B78] tabular-nums mt-3">
           Progress: {answeredCount} of {QUESTIONS.length} questions answered
@@ -476,7 +489,7 @@ function LiveQuestionnaireForm({ onSubmitSingle }: LiveQuestionnaireFormProps) {
             className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#176B87] hover:bg-[#115269] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Send className="w-4 h-4" />
-            Submit to Dashboard
+            {isEndUser ? 'Submit Response' : 'Submit to Dashboard'}
           </button>
 
           <button
