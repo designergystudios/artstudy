@@ -34,7 +34,7 @@ import {
 interface QuestionnaireEntryViewProps {
   initialMode?: 'upload' | 'form' | 'original';
   existingFingerprints: Set<string>;
-  onSubmitSingle: (response: StudyResponse) => void;
+  onSubmitSingle: (response: StudyResponse) => Promise<boolean> | boolean | void;
   onImportBatch: (responses: StudyResponse[]) => void;
 }
 
@@ -319,7 +319,7 @@ function CsvUploadPanel({ existingFingerprints, onImportBatch }: CsvUploadPanelP
 }
 
 interface LiveQuestionnaireFormProps {
-  onSubmitSingle: (response: StudyResponse) => void;
+  onSubmitSingle: (response: StudyResponse) => Promise<boolean> | boolean | void;
   isEndUser?: boolean;
 }
 
@@ -362,20 +362,24 @@ export function LiveQuestionnaireForm({
     setFeedback('CSV response downloaded.');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (answeredCount === 0) {
       setFeedback('Please answer at least one question before submitting.');
       return;
     }
     const record = createResponseRecord(answers, 'form', 'Live Questionnaire Entry');
-    onSubmitSingle(record);
+    const result = await onSubmitSingle(record);
+    if (result === false) {
+      setFeedback('Could not save response right now. Please try again.');
+      return;
+    }
     clearFormDraft();
     setAnswers({});
     setFeedback(
       isEndUser
         ? `Response ${record.id} submitted confidentially. Thank you for participating.`
-        : `Response ${record.id} added to the dashboard in real time.`
+        : `Response ${record.id} saved.`
     );
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
