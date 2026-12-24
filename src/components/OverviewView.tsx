@@ -58,6 +58,30 @@ export function OverviewView({
     .sort((a, b) => b.count - a.count)
     .slice(0, 5);
 
+  const demographicSnapshot = [
+    {
+      label: 'Age group (Q1)',
+      dist: getDistribution(responses, 'Q1_Age', ['10–12 years', '13–15 years', '16–17 years', '18–19 years']),
+    },
+    {
+      label: 'Sex (Q2)',
+      dist: getDistribution(responses, 'Q2_Sex', ['Male', 'Female', 'Prefer not to say']),
+    },
+    {
+      label: 'Schooling status (Q3)',
+      dist: getDistribution(responses, 'Q3_Schooling', [
+        'Primary school',
+        'Secondary school',
+        'College/vocational training',
+        'Not currently in school',
+      ]),
+    },
+    {
+      label: 'Residence (Q5)',
+      dist: getDistribution(responses, 'Q5_Residence', ['Urban', 'Rural']),
+    },
+  ];
+
   const kpis = [
     {
       label: 'Total responses',
@@ -249,6 +273,51 @@ export function OverviewView({
           )}
         </section>
       </div>
+
+      {/* Compact Demographic Snapshot (Section A) */}
+      <section className="bg-white border border-[#D9E1E8] rounded-xl p-6">
+        <div className="flex items-start justify-between gap-4 mb-5">
+          <div>
+            <h2 className="text-base font-semibold text-[#172536]">
+              Demographic Snapshot
+            </h2>
+            <p className="text-xs text-[#5D6B78] mt-0.5">
+              Section A breakdown across age, sex, schooling status, and residence
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenSection('A')}
+            className="inline-flex items-center gap-1 text-xs font-medium text-[#176B87] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Open Section A
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+          {demographicSnapshot.map(({ label, dist }) => (
+            <div key={label} className="space-y-2.5">
+              <div className="flex items-baseline justify-between gap-2 pb-1.5 border-b border-[#EEF2F5]">
+                <h3 className="text-xs font-semibold text-[#172536]">{label}</h3>
+                <span className="text-[11px] font-mono text-[#5D6B78] tabular-nums">
+                  n={dist.answered}
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {dist.rows.map((row) => (
+                  <div key={row.label} className="flex items-baseline justify-between gap-2 text-xs">
+                    <span className="text-[#3F5161] truncate">{row.label}</span>
+                    <span className="font-mono text-[#172536] tabular-nums shrink-0">
+                      {row.count} ({row.pct}%)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
 
       {/* Simple Clickable Guide to Every Study Section */}
       <section>

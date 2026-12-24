@@ -173,6 +173,11 @@ function SimpleQuestionCard({
 }: SimpleQuestionCardProps) {
   const dist = getDistribution(responses, question.key, question.options);
   const topRow = [...dist.rows].sort((a, b) => b.count - a.count)[0];
+  const otherEntries = question.otherKey
+    ? responses
+        .map((r) => (r.answers[question.otherKey!] ?? '').trim())
+        .filter((val) => val.length > 0)
+    : [];
 
   return (
     <article className="bg-white border border-[#D9E1E8] rounded-xl p-5 flex flex-col">
@@ -251,6 +256,26 @@ function SimpleQuestionCard({
           );
         })}
       </div>
+
+      {otherEntries.length > 0 && (
+        <div className="mt-4 pt-3 border-t border-[#EEF2F5]">
+          <p className="text-[11px] font-semibold text-[#5D6B78] uppercase tracking-wide mb-1.5">
+            Other (specify) · {otherEntries.length}
+          </p>
+          <ul className="space-y-1 text-xs text-[#172536]">
+            {otherEntries.slice(0, 8).map((entry, idx) => (
+              <li key={`${question.key}-other-${idx}`} className="truncate">
+                {entry}
+              </li>
+            ))}
+            {otherEntries.length > 8 && (
+              <li className="text-[#5D6B78]">
+                +{otherEntries.length - 8} more in Records
+              </li>
+            )}
+          </ul>
+        </div>
+      )}
     </article>
   );
 }

@@ -1,6 +1,17 @@
 export type SectionId = 'A' | 'B' | 'C' | 'D' | 'E';
 
+export type BioKey =
+  | 'Bio_Full_Name'
+  | 'Bio_Participant_Code'
+  | 'Bio_Date_Of_Birth'
+  | 'Bio_Phone'
+  | 'Bio_Subcounty'
+  | 'Bio_Art_Duration'
+  | 'Bio_Caregiver_Name'
+  | 'Bio_Clinic_Date';
+
 export type QuestionKey =
+  | BioKey
   | 'Q1_Age'
   | 'Q2_Sex'
   | 'Q3_Schooling'
@@ -35,6 +46,72 @@ export type QuestionKey =
   | 'Q28_Other'
   | 'Q29_Adherence'
   | 'Q30_Suggestions';
+
+export interface BioFieldDefinition {
+  key: BioKey;
+  label: string;
+  placeholder: string;
+  type: 'text' | 'date' | 'tel' | 'select';
+  options?: string[];
+}
+
+export const BIO_FIELDS: BioFieldDefinition[] = [
+  {
+    key: 'Bio_Full_Name',
+    label: 'Full name',
+    placeholder: 'Leave blank to remain anonymous',
+    type: 'text',
+  },
+  {
+    key: 'Bio_Participant_Code',
+    label: 'Study / Clinic ID',
+    placeholder: 'e.g. UGCH-001',
+    type: 'text',
+  },
+  {
+    key: 'Bio_Date_Of_Birth',
+    label: 'Date of birth',
+    placeholder: '',
+    type: 'date',
+  },
+  {
+    key: 'Bio_Phone',
+    label: 'Phone / contact number',
+    placeholder: 'e.g. 07XX XXX XXX',
+    type: 'tel',
+  },
+  {
+    key: 'Bio_Subcounty',
+    label: 'Sub-county / ward',
+    placeholder: 'e.g. Kapseret, Turbo, Soy',
+    type: 'text',
+  },
+  {
+    key: 'Bio_Art_Duration',
+    label: 'Time on ART',
+    placeholder: 'Select duration',
+    type: 'select',
+    options: [
+      'Less than 6 months',
+      '6–12 months',
+      '1–3 years',
+      '3–5 years',
+      'More than 5 years',
+    ],
+  },
+  {
+    key: 'Bio_Caregiver_Name',
+    label: 'Caregiver / parent name',
+    placeholder: 'Optional',
+    type: 'text',
+  },
+  {
+    key: 'Bio_Clinic_Date',
+    label: 'Date of visit',
+    placeholder: '',
+    type: 'date',
+  },
+];
 
 export interface QuestionDefinition {
   id: number;
@@ -441,6 +518,14 @@ export const QUESTIONS: QuestionDefinition[] = [
 ];
 
 export const ALL_CSV_HEADERS: QuestionKey[] = [
+  'Bio_Full_Name',
+  'Bio_Participant_Code',
+  'Bio_Date_Of_Birth',
+  'Bio_Phone',
+  'Bio_Subcounty',
+  'Bio_Art_Duration',
+  'Bio_Caregiver_Name',
+  'Bio_Clinic_Date',
   'Q1_Age',
   'Q2_Sex',
   'Q3_Schooling',

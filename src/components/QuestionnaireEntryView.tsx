@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   ALL_CSV_HEADERS,
+  BIO_FIELDS,
   QuestionnaireAnswers,
   QUESTIONS,
   SECTIONS,
@@ -30,6 +31,7 @@ import {
   loadFormDraft,
   saveFormDraft,
 } from '../utils/storageSync';
+import { computeAgeFromDob } from '../utils/surveyExport';
 
 interface QuestionnaireEntryViewProps {
   initialMode?: 'upload' | 'form' | 'original';
@@ -332,6 +334,12 @@ export function LiveQuestionnaireForm({
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
   const answeredCount = QUESTIONS.filter((q) => (answers[q.key] ?? '').trim().length > 0).length;
+  const bioFilledCount = BIO_FIELDS.filter((f) => (answers[f.key] ?? '').trim().length > 0).length;
+  const dobCheck = computeAgeFromDob((answers.Bio_Date_Of_Birth ?? '').trim());
+  const ageBandMismatch =
+    Boolean(dobCheck?.expectedGroup) &&
+    Boolean(answers.Q1_Age) &&
+    answers.Q1_Age !== dobCheck?.expectedGroup;
 
   const setField = (key: keyof QuestionnaireAnswers, value: string) => {
     setAnswers((prev) => ({ ...prev, [key]: value }));
@@ -389,20 +397,18 @@ export function LiveQuestionnaireForm({
       <div className="pb-6 border-b border-[#E8EEF2] mb-6">
         <p className="text-xs font-medium text-[#176B87] mb-2">
           {isEndUser
-            ? 'Confidential Questionnaire · Anonymous Submission'
+            ? 'Confidential Questionnaire · Optional Bio Data'
             : 'Live Entry Form · Matches Attached Questionnaire'}
         </p>
         <h2 className="text-xl font-bold text-[#172536] mb-2">
           Adolescent ART Adherence Questionnaire
         </h2>
         <p className="text-sm text-[#5D6B78] leading-relaxed">
-          {STUDY_META.title}. Do not write your name on this questionnaire.{' '}
-          {isEndUser
-            ? 'Your answers are kept confidential and recorded on this device without displaying study analytics.'
-            : 'Responses submitted here are recorded anonymously in this browser and immediately update all dashboard charts and open tabs.'}
+          {STUDY_META.title}. Participant bio data fields below are optional—leave them blank to submit anonymously. Only record identifying details when covered by study consent and ethics approval.
         </p>
         <p className="text-xs font-mono text-[#5D6B78] tabular-nums mt-3">
           Progress: {answeredCount} of {QUESTIONS.length} questions answered
+          {bioFilledCount > 0 ? ` · ${bioFilledCount} of ${BIO_FIELDS.length} bio fields filled` : ''}
         </p>
       </div>
 
@@ -414,6 +420,70 @@ export function LiveQuestionnaireForm({
       )}
 
       <div className="space-y-10">
+        <section>
+          <div className="pb-2.5 border-b border-[#D9E1E8] mb-4 flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-base font-bold text-[#172536]">
+              Participant Bio Data (Optional)
+            </h3>
+            <span className="text-xs text-[#5D6B78]">
+              Shared in saved records, PDF, and CSV exports
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {BIO_FIELDS.map((field) => (
+              <div key={field.key}>
+                <label
+                  htmlFor={field.key}
+                  className="block text-xs font-semibold text-[#172536] mb-1.5"
+                >
+                  {field.label}
+                </label>
+
+                {field.type === 'select' && field.options ? (
+                  <select
+                    id={field.key}
+                    name={field.key}
+                    value={answers[field.key] ?? ''}
+                    onChange={(e) => setField(field.key, e.target.value)}
+                    className="w-full h-10 px-3 text-sm bg-white border border-[#C7D3DC] rounded-lg text-[#172536] focus:outline-none focus:ring-2 focus:ring-[#176B87]/25 focus:border-[#176B87]"
+                  >
+                    <option value="">{field.placeholder}</option>
+                    {field.options.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id={field.key}
+                    name={field.key}
+                    type={field.type}
+                    value={answers[field.key] ?? ''}
+                    onChange={(e) => setField(field.key, e.target.value)}
+                    placeholder={field.placeholder}
+                    className="w-full h-10 px-3 text-sm bg-white border border-[#C7D3DC] rounded-lg text-[#172536] placeholder:text-[#8696A5] focus:outline-none focus:ring-2 focus:ring-[#176B87]/25 focus:border-[#176B87]"
+                  />
+                )}
+
+                {field.key === 'Bio_Date_Of_Birth' && dobCheck && (
+                  <p
+                    className={`mt-1.5 text-xs ${
+                      dobCheck.expectedGroup ? 'text-[#5D6B78]' : 'text-[#B45309]'
+                    }`}
+                  >
+                    Calculated age: <span className="font-mono font-medium">{dobCheck.age} yrs</span>
+                    {dobCheck.expectedGroup
+                      ? ` (matches ${dobCheck.expectedGroup})`
+                      : ' — outside the 10–19 year study target'}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+
         {SECTIONS.map((section) => {
           const qs = QUESTIONS.filter((q) => q.section === section.id);
           return (
@@ -455,6 +525,34 @@ export function LiveQuestionnaireForm({
                             </label>
                           ))}
                         </div>
+
+                        {q.key === 'Q1_Age' && dobCheck?.expectedGroup && (
+                          <div className="mt-2.5 text-xs flex flex-wrap items-center gap-2">
+                            {ageBandMismatch ? (
+                              <>
+                                <span className="text-[#B45309] inline-flex items-center gap-1">
+                                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                  Date of birth indicates {dobCheck.age} yrs ({dobCheck.expectedGroup}), but {answers.Q1_Age} is selected.
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setField('Q1_Age', dobCheck.expectedGroup!)}
+                                  className="font-semibold text-[#176B87] hover:underline cursor-pointer"
+                                >
+                                  Use {dobCheck.expectedGroup}
+                                </button>
+                              </>
+                            ) : !answers.Q1_Age ? (
+                              <button
+                                type="button"
+                                onClick={() => setField('Q1_Age', dobCheck.expectedGroup!)}
+                                className="font-medium text-[#176B87] hover:underline cursor-pointer"
+                              >
+                                Match date of birth ({dobCheck.age} yrs → {dobCheck.expectedGroup})
+                              </button>
+                            ) : null}
+                          </div>
+                        )}
 
                         {q.otherKey && (
                           <input

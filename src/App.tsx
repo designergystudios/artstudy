@@ -19,9 +19,11 @@ import {
 import {
   applyFilters,
   buildSampleResponses,
-  exportResponsesToCSV,
-  triggerFileDownload,
 } from './utils/csvAndStats';
+import {
+  assignSurveyNumbers,
+  exportNumberedBatchCSV,
+} from './utils/surveyExport';
 import {
   broadcastSync,
   createSyncChannel,
@@ -33,11 +35,13 @@ import {
 } from './utils/storageSync';
 import {
   clearResponsesForAdmin,
+  ConnectionCheckResult,
   deleteResponseForAdmin,
   insertResponsesToDb,
   isSupabaseConfigured,
   listResponsesForAdmin,
   logoutAdminInDb,
+  testSupabaseConnection,
   verifyAdminSessionInDb,
 } from './lib/supabaseClient';
 import { FilterBar } from './components/FilterBar';
@@ -72,9 +76,10 @@ export default function App() {
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [showLogin, setShowLogin] = useState(false);
   const [loadingDb, setLoadingDb] = useState(false);
+  const [dbStatus, setDbStatus] = useState<ConnectionCheckResult | null>(null);
 
   const [activeView, setActiveView] = useState<AdminViewId>('summary');
-  const [activeSection, setActiveSection] = useState<SectionId>('B');
+  const [activeSection, setActiveSection] = useState<SectionId>('A');
   const [entryMode, setEntryMode] = useState<'upload' | 'form' | 'original'>('upload');
   const [showFilters, setShowFilters] = useState(false);
   const [filters, setFilters] = useState<FilterState>({
@@ -125,20 +130,27 @@ export default function App() {
     [showNotice]
   );
 
-  // When Admin signs in, verify session and fetch live rows from Supabase
+  // When Admin signs in, verify session, check live database status, and fetch rows from Supabase
   useEffect(() => {
-    if (!adminToken || !isSupabaseConfigured) return;
+    if (!adminToken) {
+      setDbStatus(null);
+      return;
+    }
     let active = true;
     const initAdmin = async () => {
-      const valid = await verifyAdminSessionInDb(adminToken);
-      if (!active) return;
-      if (!valid) {
-        setAdminToken(null);
-        setSelectedResponse(null);
-        setShowLogin(true);
-        return;
+      if (isSupabaseConfigured) {
+        const valid = await verifyAdminSessionInDb(adminToken);
+        if (!active) return;
+        if (!valid) {
+          setAdminToken(null);
+          setSelectedResponse(null);
+          setShowLogin(true);
+          return;
+        }
+        await refreshFromSupabase(adminToken, false);
       }
-      await refreshFromSupabase(adminToken, false);
+      const status = await testSupabaseConnection(adminToken);
+      if (active) setDbStatus(status);
     };
     void initAdmin();
     return () => {
@@ -314,6 +326,11 @@ export default function App() {
     showNotice('Cleared all responses.');
   }, [isAdmin, adminToken, showNotice]);
 
+  const surveyNumberMap = useMemo(
+    () => assignSurveyNumbers(responses),
+    [responses]
+  );
+
   const filteredResponses = useMemo(
     () => applyFilters(responses, filters),
     [responses, filters]
@@ -403,13 +420,7 @@ export default function App() {
                 <button
                   type="button"
                   disabled={filteredResponses.length === 0}
-                  onClick={() =>
-                    triggerFileDownload(
-                      exportResponsesToCSV(filteredResponses),
-                      `ART_adherence_study_${new Date().toISOString().slice(0, 10)}.csv`,
-                      'text/csv;charset=utf-8'
-                    )
-                  }
+                  onClick={() => exportNumberedBatchCSV(filteredResponses, surveyNumberMap)}
                   className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#172536] bg-[#E8EEF2] hover:bg-[#DCE4EA] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -501,8 +512,31 @@ export default function App() {
                           ? 'Factor Analysis'
                           : 'All Responses'}
                       </h1>
-                      <p className="text-xs text-[#5D6B78] mt-1">
-                        Admin Workspace · {STUDY_META.facility}
+                      <p className="text-xs text-[#5D6B78] mt-1 flex flex-wrap items-center gap-2">
+                        <span>Admin Workspace · {STUDY_META.facility}</span>
+                        <span aria-hidden="true">·</span>
+                        <button
+                          type="button"
+                          onClick={() => setActiveView('admin')}
+                          className={`font-medium hover:underline cursor-pointer ${
+                            dbStatus?.state === 'connected'
+                              ? 'text-[#0F766E]'
+                              : dbStatus?.state === 'not_configured' || dbStatus?.state === 'error'
+                              ? 'text-[#BE123C]'
+                              : 'text-[#176B87]'
+                          }`}
+                        >
+                          Database:{' '}
+                          {!dbStatus
+                            ? 'Checking...'
+                            : dbStatus.state === 'connected'
+                            ? `Connected (${responses.length} ${responses.length === 1 ? 'survey' : 'surveys'})`
+                            : dbStatus.state === 'missing_setup'
+                            ? 'Setup SQL needed'
+                            : dbStatus.state === 'not_configured'
+                            ? 'Local only'
+                            : 'Connection issue'}
+                        </button>
                       </p>
                     </div>
 
@@ -609,6 +643,8 @@ export default function App() {
                 ) : (
                   <ResponsesTableView
                     responses={filteredResponses}
+                    allResponses={responses}
+                    numberMap={surveyNumberMap}
                     onSelectResponse={setSelectedResponse}
                   />
                 )}
@@ -662,6 +698,7 @@ export default function App() {
       {isAdmin && (
         <ResponseDrawer
           response={selectedResponse}
+          surveyNumber={selectedResponse ? surveyNumberMap.get(selectedResponse.id) : undefined}
           onClose={() => setSelectedResponse(null)}
           onDelete={(id) => void handleDeleteRecord(id)}
         />

@@ -8,6 +8,8 @@ import {
   Download,
   Database,
   Trash2,
+  FileText,
+  FileSpreadsheet,
 } from 'lucide-react';
 import setupSql from '../../supabase/setup_and_check.sql?raw';
 import {
@@ -17,10 +19,16 @@ import {
 } from '../lib/supabaseClient';
 import { StudyResponse } from '../data/questionnaireSchema';
 import {
-  exportResponsesToCSV,
   formatShortTimestamp,
   triggerFileDownload,
 } from '../utils/csvAndStats';
+import {
+  assignSurveyNumbers,
+  exportNumberedBatchCSV,
+  exportSingleSurveyCSV,
+  exportSingleSurveyPDF,
+  getFirstSurvey,
+} from '../utils/surveyExport';
 
 interface AdminSettingsViewProps {
   adminToken: string;
@@ -229,25 +237,45 @@ export function AdminSettingsView({
             Study Data Backup
           </h2>
           <p className="text-xs text-[#5D6B78] mt-0.5 font-mono tabular-nums">
-            {responses.length} {responses.length === 1 ? 'record' : 'records'} currently loaded
+            {responses.length} {responses.length === 1 ? 'survey' : 'surveys'} currently loaded
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {responses.length > 0 && (() => {
+            const numMap = assignSurveyNumbers(responses);
+            const first = getFirstSurvey(responses, numMap);
+            if (!first) return null;
+            return (
+              <>
+                <button
+                  type="button"
+                  onClick={() => exportSingleSurveyPDF(first.response, first.number)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#176B87] hover:bg-[#115269] rounded-lg transition-colors cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  Survey #1 PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportSingleSurveyCSV(first.response, first.number)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#172536] bg-[#E8EEF2] hover:bg-[#DCE4EA] rounded-lg transition-colors cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  Survey #1 CSV
+                </button>
+              </>
+            );
+          })()}
+
           <button
             type="button"
             disabled={responses.length === 0}
-            onClick={() =>
-              triggerFileDownload(
-                exportResponsesToCSV(responses),
-                `ART_adherence_backup_${new Date().toISOString().slice(0, 10)}.csv`,
-                'text/csv;charset=utf-8'
-              )
-            }
+            onClick={() => exportNumberedBatchCSV(responses, assignSurveyNumbers(responses))}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#172536] bg-[#E8EEF2] hover:bg-[#DCE4EA] disabled:opacity-50 rounded-lg transition-colors cursor-pointer disabled:cursor-not-allowed"
           >
             <Download className="w-3.5 h-3.5" />
-            Export CSV
+            Export All CSV
           </button>
 
           <button
